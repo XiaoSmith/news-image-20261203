@@ -54,9 +54,9 @@ PAPER = (246, 241, 231)
 NAVY = (15, 43, 70)
 GOLD = (201, 162, 39)
 WHITE = (255, 255, 255)
-BORDER = (217, 210, 192)
-HAIRLINE = (227, 220, 203)
-MUTED = (90, 90, 90)
+BORDER = (198, 190, 168)
+HAIRLINE = (208, 200, 180)
+MUTED = (72, 72, 72)
 RED = (180, 35, 24)        # GEOPOLITICS
 GREEN = (30, 122, 52)      # ENERGY
 PURPLE = (109, 40, 217)    # AI & TECH
@@ -107,6 +107,16 @@ CARDS = [
      "on day one. Gangs had shuttered it.",
      "REUTERS", "cross"),
 ]
+
+# Key-figure highlight pills (every figure verbatim from the story bodies).
+LEAD_METRIC = "FIRST STATE VISIT"
+METRICS = ["60 MISSILES", "$35M SETTLEMENT", "WTI $87.16", "10 A.M. ET",
+           "LIFE-THREATENING", "178 VOTES", "100+ PATIENTS"]
+
+# Regional coverage bar (story counts per region; sums to the 8 stories).
+COVERAGE = [("N. AMERICA", 3, BLUE), ("EUROPE", 1, RED),
+            ("E. ASIA", 1, GOLD), ("S. ASIA", 1, PURPLE),
+            ("M. EAST", 1, GREEN), ("LATAM", 1, TEAL)]
 
 # Ticker: (label, value, change, up?) — latest levels as of Dec 3, 03:00 UTC.
 TICKER = [
@@ -367,6 +377,24 @@ def tdisc(c, cx, cy, r, color):
     c.disc(cx * S, cy * S, r * S, color)
 
 
+def tri(c, cx, y, w, h, color, up):
+    """Filled triangle, w wide and h tall, top edge at y; up=True points up."""
+    for j in range(h):
+        if up:
+            hw = (j * (w // 2)) // max(1, h - 1)
+        else:
+            hw = ((h - 1 - j) * (w // 2)) // max(1, h - 1)
+        rect(c, cx - hw, y + j, 2 * hw + 1, 1, color)
+
+
+def capsule(c, x, y, w, h, color):
+    """Rounded capsule, top-left (x, y)."""
+    r = h // 2
+    tdisc(c, x + r, y + r, r, color)
+    tdisc(c, x + w - r, y + r, r, color)
+    rect(c, x + r, y, w - 2 * r, h, color)
+
+
 # --- vector icons (1024-space, size s is the half-extent) --------------
 def icon_globe(c, cx, cy, r, color):
     tcirc(c, cx, cy, r, color, 2)
@@ -506,25 +534,28 @@ def render():
     # Gold rule.
     rect(c, 24, 132, 976, 4, GOLD)
 
-    # Ticker strip.
+    # Ticker strip: label + value, then an up/down arrow inside a colour
+    # capsule holding the change.
     rect(c, 24, 140, 976, 44, INK)
     rect(c, 24, 140, 108, 44, GOLD)
     txt(c, 38, 154, "MARKETS", BOLD, (1, 2), NAVY)
     widths = []
     for label, val, chg, up in TICKER:
-        widths.append(BOLD.width(label + " " + val + " ", (7, 16))
-                      + BOLD.width(chg, (7, 16)))
+        widths.append(BOLD.width(label + " " + val + " ", (3, 8))
+                      + 4 + 15 + BOLD.width(chg, (3, 8)))
     total = sum(widths)
-    gap = (996 - 140 - total) // (len(TICKER) - 1)
+    gap = (860 - total) // (len(TICKER) - 1)
     if gap < 6:
         gap = 6
     x = 140
-    for i, (label, val, chg, up) in enumerate(TICKER):
-        txt(c, x, 154, label + " " + val + " ", BOLD, (7, 16), WHITE)
-        x += BOLD.width(label + " " + val + " ", (7, 16))
-        txt(c, x, 154, chg, BOLD, (7, 16),
-            TICK_UP if up else TICK_DOWN)
-        x += BOLD.width(chg, (7, 16)) + gap
+    for label, val, chg, up in TICKER:
+        txt(c, x, 154, label + " " + val + " ", BOLD, (3, 8), WHITE)
+        x += BOLD.width(label + " " + val + " ", (3, 8)) + 4
+        cw = 15 + BOLD.width(chg, (3, 8))
+        capsule(c, x, 151, cw, 22, TICK_UP if up else TICK_DOWN)
+        tri(c, x + 6, 157, 7, 9, INK, up)
+        txt(c, x + 12, 156, chg, BOLD, (3, 8), INK)
+        x += cw + gap
 
     # Lead story.
     tag, color, headline, body, src, _icon = LEAD
@@ -536,6 +567,10 @@ def render():
     tdisc(c, 905, 280, 55, NAVY)
     icon_globe(c, 905, 280, 46, GOLD)
     txt(c, x + 18, y + 44, headline, BOLD, (5, 4), INK)
+    pill_w = REG.width(LEAD_METRIC, (11, 20)) + 16
+    px = x + w - 18 - pill_w
+    capsule(c, px, y + 152, pill_w, 16, color)
+    txt(c, px + 8, y + 155, LEAD_METRIC, REG, (11, 20), WHITE)
     lines = REG.wrap(body, (1, 1), 760)
     lines = lines[:3]
     by = y + 100
@@ -549,8 +584,8 @@ def render():
         (24, 582, 315), (354, 582, 315), (685, 582, 315),
         (24, 784, 480), (520, 784, 480),
     ]
-    for (tag, color, headline, body, src, icon), (x, y, w) in zip(CARDS,
-                                                                 positions):
+    for i, ((tag, color, headline, body, src, icon), (x, y, w)) in enumerate(
+            zip(CARDS, positions)):
         h = 190
         rect(c, x, y, w, h, WHITE)
         border(c, x, y, w, h, BORDER)
@@ -563,20 +598,34 @@ def render():
         for ln in lines:
             txt(c, x + 18, ly, ln, BOLD, (1, 1), INK)
             ly += 36
-        rect(c, x + 18, y + 114, w - 36, 1, HAIRLINE)
+        rect(c, x + 18, y + 116, w - 36, 1, HAIRLINE)
+        pill_w = REG.width(METRICS[i], (11, 20)) + 16
+        px = x + w - 18 - pill_w
+        capsule(c, px, y + 106, pill_w, 16, color)
+        txt(c, px + 8, y + 108, METRICS[i], REG, (11, 20), WHITE)
         blines = REG.wrap(body, (1, 1), w - 36)
         blines = blines[:3]
-        by = y + 120
+        by = y + 122
         for ln in blines:
             txt(c, x + 18, by, ln, REG, (1, 1), INK)
             by += 21
 
-    # Footer: sources line.
+    # Footer: sources line + regional coverage bar.
     foot = ("Sources: Jagran Josh | The Manila Times | Reuters | Arab News | "
             "AP | The Hindu | Al Jazeera | Engadget. "
-            "Markets as of Dec 3, 03:00 UTC.")
-    fw = REG.width(foot, (1, 2))
-    txt(c, (W - fw) // 2, 984, foot, REG, (1, 2), MUTED)
+            "Markets as of Dec 3, 03:00 UTC. All stories verified Dec 3, 2026.")
+    fw = REG.width(foot, (11, 20))
+    txt(c, (W - fw) // 2, 982, foot, REG, (11, 20), MUTED)
+    bx, by, bw, bh = 24, 998, 976, 18
+    cx = bx
+    for region, n, rcolor in COVERAGE:
+        seg = bw * n // 8
+        rect(c, cx, by, seg, bh, rcolor)
+        lab = region + " " + str(n)
+        lw = REG.width(lab, (11, 20))
+        tcol = NAVY if rcolor == GOLD else WHITE
+        txt(c, cx + (seg - lw) // 2, by + 3, lab, REG, (11, 20), tcol)
+        cx += seg
     return downsample(c)
 
 

@@ -1,21 +1,26 @@
-"""World News — December 3, 2026. One-page infographic generator.
+"""World News — December 3, 2026. One-page infographic generator, V2.
 
-Pure Python 3.13 standard library only (zlib, struct, base64, os, hashlib).
-No network, no clock, no randomness: every pixel is a pure function of the
-hardcoded stories below, so two runs write byte-identical /output/entry.png.
+Pure Python 3.13 standard library only (zlib, struct, base64, os, hashlib,
+math). No network, no clock, no randomness: every pixel is a pure function
+of the hardcoded stories below, so two runs write byte-identical
+/output/entry.png.
 
-Renders a 1024x1024 PNG: navy masthead with the date, then a 2x3 grid of six
-verified Dec 3, 2026 world-news stories (tag, headline, facts, source).
+Renders at 2048x2048 (2x supersampling) then box-downsamples to a
+1024x1024 RGB PNG: navy masthead, a GLOBAL MARKETS ticker strip, one wide
+lead story and seven cards in an asymmetric grid (2 wide / 3 / 2 wide),
+with pure-math vector icons (globe, alert, document, line chart, microchip,
+waves, bar chart, medical cross).
+
 Text uses 1-bit bitmap fonts rasterized at build time from DejaVu Sans
 (Bold 32px, Regular 20px), embedded below as zlib+base64 blobs.
 """
 import base64
 import hashlib
+import math
 import os
 import struct
 import zlib
 
-# --- embedded fonts (build-time rasterization of DejaVu Sans) ---
 FONT_BOLD_B64 = (
     "eNqdWGlzJEcRzXY5XA7vSCWzXml3NZ6SMfdpY44B5KnlsrnMfZ/mvkFgjjGMu3tiPuij/gBh/RHYKDFE6AsR+gdsKRTB2gTYNYgI17LtLl5Wj46R7PUxmtZ015mV+TLzZT/0wL2dW1fOnCGiu5RaoieV1aWhnKosCC+dsqrU1KMBhcxhEB3rpVfefjtmdFZVR26I7eGenbi+X+13VumGn7uXlzGN2qsk10vyjtptErhb89RpUxErFeMwRi/GaFuj+Q6JsZ22mVhTf43UPGVblrr9dLdr6VWLix26SvcQWRJELcpq0pFiLWPQ97qBHe6T/BvpQEVFEd9AxtOOFfrm1qB9ny/iVqxF9Jh2sEKz2KtXViCstLLUXmLOPOGA1O+3ca1SHxL0IU+/79Hu"
     "yEzGTu/vBDneqEjqVVKdDg7QwcE6tIrfLq4+2tdURU5Cp8K9pt1mdRQl6ZpExCI1Sf8wtEwCKjf4CUSF7ataDaMPWm+MJs+GnorCFd6IWnht9bjOoB5oiYpnA9XKvva229g4cuj6zb/ThnidUnfSE5kXMHKHTSycxK1J1vbNQ2P8qmngJlmqUpGm16fJHXTzgDTjcE7CyGCKoGaJpo9vGUhvSMjJLDlau7n74B8nsCxjLejYeeSv3Uttmid5WuA3Li/fQf9CH2EqdSmNgY7a0FFJtAaTw4jRFjGwJma6Zme9qdU6Q//TwzD9Zq4nbJfePDfXov+aSdyoir14fOu3tFq3HJvw1lbrIozm5zPXyewq5oqyL2FWcmhqN02Sm7yiexYX2cIVqRrwE0Dk"
@@ -38,9 +43,12 @@ FONT_REG_B64 = (
     "GPx0aUlH0727KLmtvIWnXjpOfuY4BXgNfbq7O3fuxvrPjZ7nXNYzkge/MHqihhW0dzgodX/vQkLhl8UiLrdeaI3ao9pm7cblm2+5uf54OSgHLNiesRyzkkxcEC7507WQCfEr7dlTSd1BSR66usc2maUC+PWShs/e3yaUSIF9R1bcexn8xnyV6c6vclAh2gV1bJIYY5w4GGhVgB3bXoOTYqXZXcg59//kbw1vHXPi9GsEyVHQ6afJBolh17RXTIjIzXr++ST4D0ZW1gU="
 )
 
-W = H = 1024
 
-# Palette: deep navy / off-white newsprint + category color bars.
+W = H = 1024
+S = 2            # supersampling factor
+W2 = H2 = 2048
+
+# Palette.
 INK = (26, 26, 26)
 PAPER = (246, 241, 231)
 NAVY = (15, 43, 70)
@@ -49,40 +57,64 @@ WHITE = (255, 255, 255)
 BORDER = (217, 210, 192)
 HAIRLINE = (227, 220, 203)
 MUTED = (90, 90, 90)
+RED = (180, 35, 24)        # GEOPOLITICS
+GREEN = (30, 122, 52)      # ENERGY
+PURPLE = (109, 40, 217)    # AI & TECH
+TEAL = (14, 116, 144)      # CLIMATE
+BLUE = (36, 86, 166)       # SCIENCE
+TICK_UP = (88, 200, 110)
+TICK_DOWN = (240, 100, 80)
 
 # --- stories: all verified Dec 3, 2026 from the sources named ---
-# (tag, tag color, headline, fact 1, fact 2, source)
-STORIES = [
-    ("GEOPOLITICS", (180, 35, 24),
-     "KIM JONG UN VISITS BEIJING",
-     "Kim's first state visit to China; Xi and Kim agree to tighten ties.",
-     "Beijing's welcome belies strains over Russia and Trump.",
-     "JAGRAN JOSH | MANILA TIMES"),
-    ("GEOPOLITICS", (180, 35, 24),
+# (tag, tag color, headline, body, source, icon)
+LEAD = ("GEOPOLITICS", RED,
+        "KIM JONG UN VISITS BEIJING",
+        "Kim's first state visit to China; Xi and Kim agree to tighten ties. "
+        "Beijing's warm welcome belies strains over Russia and Trump.",
+        "JAGRAN JOSH / MANILA TIMES", "globe")
+
+CARDS = [
+    ("GEOPOLITICS", RED,
      "KYIV WAITS ON 60 PATRIOT MISSILES",
-     "Ukraine appeals for more air defences as 60 Patriot interceptors await approval.",
-     "Rubio calls Ukraine's concern 'valid'; hints at 'some news soon'.",
-     "REUTERS VIA ARAB NEWS"),
-    ("POLITICS", (36, 86, 166),
+     "Ukraine appeals for more air defences; 60 Patriot missiles await approval. "
+     "German embassy hit; 25 killed.",
+     "REUTERS VIA ARAB NEWS", "alert"),
+    ("GEOPOLITICS", RED,
      "EPSTEIN FILES BILL GOES TO TRUMP",
-     "Senate passes bill letting states and victims sue for the Epstein files.",
-     "A judge approves a $35M Epstein estate settlement with accusers.",
-     "MANILA TIMES | REUTERS"),
-    ("ECONOMY", (30, 122, 52),
-     "BRENT CRUDE TOPS $96 A BARREL",
-     "Brent futures climb above $96 a barrel on fears of shipping disruption.",
-     "India's Sensex falls 852 points to 83,630 for a second straight day.",
-     "JAGRAN JOSH"),
-    ("TECH & AI", (109, 40, 217),
-     "AI AGENTS BEAT PUBLISHED RESEARCH",
-     "Claude Opus 5.5 passes 28 of 48 FrontierCS 2 tasks (58%) in five hours.",
-     "Gemini 4 Carbon and Argon each pass 26; 16 tasks are passed by no agent.",
-     "THE NEURON | BERKELEY BAIR"),
-    ("CLIMATE", (14, 116, 144),
-     "FLASH FLOODS HIT SOUTHERN CALIFORNIA",
-     "Los Angeles warns of life-threatening flash floods as a winter storm nears.",
-     "Extreme rainfall brings floods and mudslides across the region.",
-     "MANILA TIMES | JAGRAN JOSH"),
+     "Senate passes bill letting states and victims sue for the Epstein files. "
+     "Judge approves a $35M settlement.",
+     "MANILA TIMES", "doc"),
+    ("ENERGY", GREEN,
+     "BRENT RISES A THIRD DAY",
+     "Brent $95.53, up a third day; WTI $87.16. Gulf shipping attacks mount.",
+     "REUTERS", "linechart"),
+    ("AI & TECH", PURPLE,
+     "HUANG FACES SENATE TODAY",
+     "Huang admits chips were diverted to China. Senate hearing at 10 a.m. ET.",
+     "ENGADGET", "chip"),
+    ("CLIMATE", TEAL,
+     "CALIFORNIA FLOOD ALERT",
+     "Los Angeles warns of life-threatening flash floods as a storm nears.",
+     "MANILA TIMES", "waves"),
+    ("GEOPOLITICS", RED,
+     "INDIA'S 850-SEAT VOTE TODAY",
+     "Rajya Sabha votes this evening; government counts 178 votes, needs 163. "
+     "Lok Sabha passed 363-166.",
+     "THE HINDU", "barchart"),
+    ("SCIENCE", BLUE,
+     "HAITI HOSPITAL REOPENS",
+     "Haiti reopens its main public hospital after two years; 100+ patients seen "
+     "on day one. Gangs had shuttered it.",
+     "REUTERS", "cross"),
+]
+
+# Ticker: (label, value, change, up?) — latest levels as of Dec 3, 03:00 UTC.
+TICKER = [
+    ("BRENT", "95.53", "+0.21%", True),
+    ("GOLD", "3645", "+1.1%", True),
+    ("S&P", "7401", "-0.04%", False),
+    ("NIKKEI", "60981", "+0.52%", True),
+    ("SENSEX", "83630", "-1.01%", False),
 ]
 
 
@@ -116,7 +148,8 @@ class Font:
         return (bits[k // 8] >> (7 - (k % 8))) & 1
 
     def scaled(self, num, den):
-        """Glyphs scaled by num/den: (2,1) doubles, (1,2) halves by majority."""
+        """Glyphs scaled by num/den: upscale by nearest neighbour,
+        downscale by majority vote over the source block."""
         key = (num, den)
         if key in self._scaled:
             return self._scaled[key]
@@ -125,33 +158,42 @@ class Font:
             if num == 1 and den == 1:
                 out[code] = (adv, w, h, dx, dy, bits)
                 continue
-            if num == 2 and den == 1:
-                nw, nh = w * 2, h * 2
-                nbits = bytearray((nw * nh + 7) // 8)
+            nw = max(1, (w * num + den - 1) // den)
+            nh = max(1, (h * num + den - 1) // den)
+            if w == 0 or h == 0:
+                # e.g. the space glyph: no pixels to resample; keep w/h 0
+                # so the text loop skips it (only the advance matters).
+                out[code] = (max(1, (adv * num + den - 1) // den), 0, 0,
+                             dx * num // den, dy * num // den, b"")
+                continue
+            nbits = bytearray((nw * nh + 7) // 8)
+            if num >= den:
                 for j in range(nh):
+                    sj = min(h - 1, j * den // num)
                     for i in range(nw):
-                        if self._bit((adv, w, h, dx, dy, bits), i // 2, j // 2):
+                        si = min(w - 1, i * den // num)
+                        if self._bit((adv, w, h, dx, dy, bits), si, sj):
                             k = j * nw + i
                             nbits[k // 8] |= 1 << (7 - (k % 8))
-                out[code] = (adv * 2, nw, nh, dx * 2, dy * 2, bytes(nbits))
-            elif num == 1 and den == 2:
-                nw, nh = (w + 1) // 2, (h + 1) // 2
-                nbits = bytearray((nw * nh + 7) // 8)
-                for j in range(nh):
-                    for i in range(nw):
-                        s = 0
-                        for dj in (0, 1):
-                            for di in (0, 1):
-                                si, sj = 2 * i + di, 2 * j + dj
-                                if si < w and sj < h:
-                                    s += self._bit((adv, w, h, dx, dy, bits), si, sj)
-                        if s >= 2:
-                            k = j * nw + i
-                            nbits[k // 8] |= 1 << (7 - (k % 8))
-                out[code] = (max(1, adv // 2), nw, nh, dx // 2, dy // 2,
-                             bytes(nbits))
             else:
-                raise ValueError("unsupported scale")
+                for j in range(nh):
+                    j0 = j * den // num
+                    j1 = (j + 1) * den // num
+                    for i in range(nw):
+                        i0 = i * den // num
+                        i1 = (i + 1) * den // num
+                        s = 0
+                        n = 0
+                        for sj in range(j0, min(h, j1)):
+                            for si in range(i0, min(w, i1)):
+                                n += 1
+                                s += self._bit((adv, w, h, dx, dy, bits),
+                                               si, sj)
+                        if n and s * 2 >= n:
+                            k = j * nw + i
+                            nbits[k // 8] |= 1 << (7 - (k % 8))
+            out[code] = (max(1, (adv * num + den - 1) // den), nw, nh,
+                         dx * num // den, dy * num // den, bytes(nbits))
         res = (out, self.ascent * num // den)
         self._scaled[key] = res
         return res
@@ -202,11 +244,17 @@ class Canvas:
             self.px[i], self.px[i + 1], self.px[i + 2] = color
 
     def fill_rect(self, x, y, w, h, color):
-        for yy in range(max(0, y), min(self.h, y + h)):
-            base = (yy * self.w + max(0, x)) * 3
-            for xx in range(max(0, x), min(self.w, x + w)):
-                i = base + (xx - max(0, x)) * 3
-                self.px[i], self.px[i + 1], self.px[i + 2] = color
+        x0 = max(0, x)
+        y0 = max(0, y)
+        x1 = min(self.w, x + w)
+        y1 = min(self.h, y + h)
+        if x0 >= x1 or y0 >= y1:
+            return
+        row = bytes(color) * (x1 - x0)
+        stride = self.w * 3
+        for yy in range(y0, y1):
+            base = yy * stride + x0 * 3
+            self.px[base:base + len(row)] = row
 
     def rect_border(self, x, y, w, h, color):
         self.fill_rect(x, y, w, 1, color)
@@ -233,8 +281,34 @@ class Canvas:
             cx += adv + tracking
         return cx - x - (tracking if s else 0)
 
+    def line(self, x0, y0, x1, y1, color, thick=1):
+        """Bresenham line with a square brush of side `thick`."""
+        dx = abs(x1 - x0)
+        dy = abs(y1 - y0)
+        sx = 1 if x0 < x1 else -1
+        sy = 1 if y0 < y1 else -1
+        err = dx - dy
+        r = thick // 2
+        while True:
+            for oy in range(-r, r + 1):
+                for ox in range(-r, r + 1):
+                    self.set(x0 + ox, y0 + oy, color)
+            if x0 == x1 and y0 == y1:
+                break
+            e2 = 2 * err
+            if e2 > -dy:
+                err -= dy
+                x0 += sx
+            if e2 < dx:
+                err += dx
+                y0 += sy
+
+    def disc(self, cx, cy, r, color):
+        for dy in range(-r, r + 1):
+            hw = int(math.sqrt(max(0, r * r - dy * dy)))
+            self.fill_rect(cx - hw, cy + dy, 2 * hw + 1, 1, color)
+
     def circle(self, cx, cy, r, color, thick=2):
-        import math
         steps = max(64, int(2 * math.pi * r))
         for n in range(steps):
             a = 2 * math.pi * n / steps
@@ -245,7 +319,6 @@ class Canvas:
                     self.set(x + dx, y + dy, color)
 
     def ellipse(self, cx, cy, rx, ry, color, thick=2):
-        import math
         steps = max(64, int(2 * math.pi * max(rx, ry)))
         for n in range(steps):
             a = 2 * math.pi * n / steps
@@ -254,6 +327,126 @@ class Canvas:
             for dy in range(thick):
                 for dx in range(thick):
                     self.set(x + dx, y + dy, color)
+
+
+# --- 1024-space drawing helpers (all coords scaled by S) ---------------
+def _red(num, den):
+    g = math.gcd(num, den)
+    return num // g, den // g
+
+
+def rect(c, x, y, w, h, color):
+    c.fill_rect(x * S, y * S, w * S, h * S, color)
+
+
+def border(c, x, y, w, h, color):
+    rect(c, x, y, w, 1, color)
+    rect(c, x, y + h - 1, w, 1, color)
+    rect(c, x, y, 1, h, color)
+    rect(c, x + w - 1, y, 1, h, color)
+
+
+def txt(c, x, y, s, font, scale, color, tracking=0):
+    n, d = _red(scale[0] * S, scale[1])
+    return c.text(x * S, y * S, s, font, (n, d), color, tracking * S)
+
+
+def tline(c, x0, y0, x1, y1, color, thick=1):
+    c.line(x0 * S, y0 * S, x1 * S, y1 * S, color, thick * S)
+
+
+def tcirc(c, cx, cy, r, color, thick=2):
+    c.circle(cx * S, cy * S, r * S, color, thick=thick * S)
+
+
+def tell(c, cx, cy, rx, ry, color, thick=2):
+    c.ellipse(cx * S, cy * S, rx * S, ry * S, color, thick=thick * S)
+
+
+def tdisc(c, cx, cy, r, color):
+    c.disc(cx * S, cy * S, r * S, color)
+
+
+# --- vector icons (1024-space, size s is the half-extent) --------------
+def icon_globe(c, cx, cy, r, color):
+    tcirc(c, cx, cy, r, color, 2)
+    tell(c, cx, cy, r // 3, r, color, 2)
+    tline(c, cx - r, cy, cx + r, cy, color, 2)
+    tell(c, cx, cy, r, r // 3, color, 2)
+
+
+def icon_alert(c, cx, cy, s, color):
+    tline(c, cx, cy - s, cx - s, cy + s, color, 2)
+    tline(c, cx - s, cy + s, cx + s, cy + s, color, 2)
+    tline(c, cx + s, cy + s, cx, cy - s, color, 2)
+    rect(c, cx - 1, cy - s // 2, 2, s, color)
+    rect(c, cx - 1, cy + s // 2 + 2, 2, 2, color)
+
+
+def icon_doc(c, cx, cy, s, color):
+    x0, y0, x1, y1 = cx - s, cy - s, cx + s, cy + s
+    tline(c, x0, y0, x1, y0, color, 2)
+    tline(c, x1, y0, x1, y1, color, 2)
+    tline(c, x1, y1, x0, y1, color, 2)
+    tline(c, x0, y1, x0, y0, color, 2)
+    for yy in (cy - s // 2, cy, cy + s // 2):
+        tline(c, cx - s + 4, yy, cx + s - 4, yy, color, 2)
+
+
+def icon_linechart(c, cx, cy, s, color):
+    tline(c, cx - s, cy + s, cx + s, cy + s, color, 2)
+    tline(c, cx - s, cy + s, cx - s, cy - s, color, 2)
+    pts = [(cx - s, cy + s // 3), (cx - s // 3, cy),
+           (cx + s // 3, cy - s // 3), (cx + s, cy - 2 * s // 3)]
+    for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+        tline(c, ax, ay, bx, by, color, 2)
+    rect(c, cx + s - 2, cy - 2 * s // 3 - 2, 4, 4, color)
+
+
+def icon_chip(c, cx, cy, s, color):
+    x0, y0, x1, y1 = cx - s, cy - s, cx + s, cy + s
+    for (ax, ay, bx, by) in ((x0, y0, x1, y0), (x1, y0, x1, y1),
+                             (x1, y1, x0, y1), (x0, y1, x0, y0)):
+        tline(c, ax, ay, bx, by, color, 2)
+    h = s // 2
+    for (ax, ay, bx, by) in ((cx - h, cy - h, cx + h, cy - h),
+                             (cx + h, cy - h, cx + h, cy + h),
+                             (cx + h, cy + h, cx - h, cy + h),
+                             (cx - h, cy + h, cx - h, cy - h)):
+        tline(c, ax, ay, bx, by, color, 2)
+    for off in (-s // 2, 0, s // 2):
+        tline(c, cx + off, y0 - 4, cx + off, y0, color, 2)
+        tline(c, cx + off, y1, cx + off, y1 + 4, color, 2)
+        tline(c, x0 - 4, cy + off, x0, cy + off, color, 2)
+        tline(c, x1, cy + off, x1 + 4, cy + off, color, 2)
+
+
+def icon_waves(c, cx, cy, s, color):
+    for yy in (cy - s // 2, cy, cy + s // 2):
+        pts = [(cx - s, yy), (cx - s // 2, yy - 3), (cx, yy),
+               (cx + s // 2, yy - 3), (cx + s, yy)]
+        for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+            tline(c, ax, ay, bx, by, color, 2)
+
+
+def icon_barchart(c, cx, cy, s, color):
+    bw = s // 2
+    heights = (s // 2, s, 3 * s // 2)
+    xs = (cx - s, cx - s // 3, cx + s // 3)
+    for x, hh in zip(xs, heights):
+        rect(c, x, cy + s - hh, bw, hh, color)
+    tline(c, cx - s, cy + s, cx + s + bw, cy + s, color, 2)
+
+
+def icon_cross(c, cx, cy, s, color):
+    t = s // 3
+    rect(c, cx - t, cy - s, 2 * t, 2 * s, color)
+    rect(c, cx - s, cy - t, 2 * s, 2 * t, color)
+
+
+ICONS = {"globe": icon_globe, "alert": icon_alert, "doc": icon_doc,
+         "linechart": icon_linechart, "chip": icon_chip, "waves": icon_waves,
+         "barchart": icon_barchart, "cross": icon_cross}
 
 
 # --- PNG encoder (filter 0, zlib level 9) -------------------------------
@@ -274,56 +467,117 @@ def encode_png(canvas):
             + chunk(b"IDAT", comp) + chunk(b"IEND", b""))
 
 
+def downsample(c2):
+    """2x2 box average from the 2048 render to a 1024 canvas."""
+    c1 = Canvas.__new__(Canvas)
+    c1.w, c1.h = W, H
+    out = bytearray(W * H * 3)
+    src = c2.px
+    sw = c2.w
+    for y in range(H):
+        row0 = y * 2 * sw * 3
+        row1 = row0 + sw * 3
+        for x in range(W):
+            i0 = row0 + x * 6
+            i1 = i0 + 3
+            j0 = row1 + x * 6
+            j1 = j0 + 3
+            o = (y * W + x) * 3
+            out[o] = (src[i0] + src[i1] + src[j0] + src[j1] + 2) // 4
+            out[o + 1] = (src[i0 + 1] + src[i1 + 1] + src[j0 + 1]
+                          + src[j1 + 1] + 2) // 4
+            out[o + 2] = (src[i0 + 2] + src[i1 + 2] + src[j0 + 2]
+                          + src[j1 + 2] + 2) // 4
+    c1.px = out
+    return c1
+
+
 # --- layout ------------------------------------------------------------
 def render():
-    c = Canvas(W, H, PAPER)
+    c = Canvas(W2, H2, PAPER)
 
     # Masthead.
-    c.fill_rect(24, 24, 976, 146, NAVY)
-    c.text(48, 40, "THE WORLD IN ONE PAGE", BOLD, (1, 2), GOLD, tracking=2)
-    c.text(48, 60, "WORLD NEWS", BOLD, (2, 1), WHITE)
-    c.text(48, 130, "THURSDAY, DECEMBER 3, 2026", BOLD, (1, 1), GOLD)
-    # Globe motif, right of the masthead.
-    gx, gy = 905, 97
-    c.circle(gx, gy, 46, GOLD, thick=2)
-    c.ellipse(gx, gy, 20, 46, GOLD, thick=2)
-    c.fill_rect(gx - 46, gy - 1, 92, 2, GOLD)
-    c.ellipse(gx, gy, 46, 16, GOLD, thick=2)
-    # Gold rule + standfirst.
-    c.fill_rect(24, 170, 976, 4, GOLD)
-    c.text(24, 186, "SIX STORIES THAT DEFINED THE DAY", BOLD, (1, 2), NAVY,
-           tracking=2)
+    rect(c, 24, 24, 976, 108, NAVY)
+    txt(c, 48, 36, "THE DAILY GLOBAL BRIEFING", BOLD, (3, 2), GOLD)
+    txt(c, 48, 90, "THURSDAY, DECEMBER 3, 2026", BOLD, (1, 1), GOLD)
+    ed = "WORLD EDITION"
+    ew = BOLD.width(ed, (1, 2))
+    txt(c, 1000 - 24 - ew, 90, ed, BOLD, (1, 2), GOLD)
+    # Gold rule.
+    rect(c, 24, 132, 976, 4, GOLD)
 
-    # Story grid: 2 cols x 3 rows.
-    col_w, row_h = 480, 245
-    for idx, (tag, color, headline, f1, f2, src) in enumerate(STORIES):
-        x = 24 + (idx % 2) * (col_w + 16)
-        y = 212 + (idx // 2) * (row_h + 12)
-        c.fill_rect(x, y, col_w, row_h, WHITE)
-        c.rect_border(x, y, col_w, row_h, BORDER)
-        c.fill_rect(x, y, col_w, 6, color)
-        c.text(x + 18, y + 20, tag + "  |  " + src, BOLD, (1, 2), color,
-               tracking=1)
-        lines = BOLD.wrap(headline, (1, 1), col_w - 36)
-        lines = lines[:2]  # never overflow into the body block
-        ly = y + 48
+    # Ticker strip.
+    rect(c, 24, 140, 976, 44, INK)
+    rect(c, 24, 140, 108, 44, GOLD)
+    txt(c, 38, 154, "MARKETS", BOLD, (1, 2), NAVY)
+    widths = []
+    for label, val, chg, up in TICKER:
+        widths.append(BOLD.width(label + " " + val + " ", (7, 16))
+                      + BOLD.width(chg, (7, 16)))
+    total = sum(widths)
+    gap = (996 - 140 - total) // (len(TICKER) - 1)
+    if gap < 6:
+        gap = 6
+    x = 140
+    for i, (label, val, chg, up) in enumerate(TICKER):
+        txt(c, x, 154, label + " " + val + " ", BOLD, (7, 16), WHITE)
+        x += BOLD.width(label + " " + val + " ", (7, 16))
+        txt(c, x, 154, chg, BOLD, (7, 16),
+            TICK_UP if up else TICK_DOWN)
+        x += BOLD.width(chg, (7, 16)) + gap
+
+    # Lead story.
+    tag, color, headline, body, src, _icon = LEAD
+    x, y, w, h = 24, 192, 976, 176
+    rect(c, x, y, w, h, WHITE)
+    border(c, x, y, w, h, BORDER)
+    rect(c, x, y, w, 6, color)
+    txt(c, x + 18, y + 16, tag + "  |  " + src, BOLD, (1, 2), color)
+    tdisc(c, 905, 280, 55, NAVY)
+    icon_globe(c, 905, 280, 46, GOLD)
+    txt(c, x + 18, y + 44, headline, BOLD, (5, 4), INK)
+    lines = REG.wrap(body, (1, 1), 760)
+    lines = lines[:3]
+    by = y + 100
+    for ln in lines:
+        txt(c, x + 18, by, ln, REG, (1, 1), INK)
+        by += 23
+
+    # Cards: Row A (2 wide), Row B (3), Row C (2 wide).
+    positions = [
+        (24, 380, 480), (520, 380, 480),
+        (24, 582, 315), (354, 582, 315), (685, 582, 315),
+        (24, 784, 480), (520, 784, 480),
+    ]
+    for (tag, color, headline, body, src, icon), (x, y, w) in zip(CARDS,
+                                                                 positions):
+        h = 190
+        rect(c, x, y, w, h, WHITE)
+        border(c, x, y, w, h, BORDER)
+        rect(c, x, y, w, 6, color)
+        txt(c, x + 18, y + 14, tag + "  |  " + src, BOLD, (1, 2), color)
+        ICONS[icon](c, x + w - 30, y + 26, 13, color)
+        lines = BOLD.wrap(headline, (1, 1), w - 36)
+        lines = lines[:2]
+        ly = y + 36
         for ln in lines:
-            c.text(x + 18, ly, ln, BOLD, (1, 1), INK)
-            ly += 38
-        c.fill_rect(x + 18, y + 132, col_w - 36, 1, HAIRLINE)
-        body = REG.wrap(f1 + " " + f2, (1, 1), col_w - 36)
-        body = body[:4]  # never overflow the card
-        by = y + 142
-        for ln in body:
-            c.text(x + 18, by, ln, REG, (1, 1), INK)
-            by += 25
+            txt(c, x + 18, ly, ln, BOLD, (1, 1), INK)
+            ly += 36
+        rect(c, x + 18, y + 114, w - 36, 1, HAIRLINE)
+        blines = REG.wrap(body, (1, 1), w - 36)
+        blines = blines[:3]
+        by = y + 120
+        for ln in blines:
+            txt(c, x + 18, by, ln, REG, (1, 1), INK)
+            by += 21
 
     # Footer: sources line.
-    foot = ("Sources: Jagran Josh | The Manila Times | Arab News / Reuters | "
-            "The Neuron / Berkeley BAIR. All stories dated 3 December 2026.")
+    foot = ("Sources: Jagran Josh | The Manila Times | Reuters | Arab News | "
+            "AP | The Hindu | Al Jazeera | Engadget. "
+            "Markets as of Dec 3, 03:00 UTC.")
     fw = REG.width(foot, (1, 2))
-    c.text((W - fw) // 2, 980, foot, REG, (1, 2), MUTED)
-    return c
+    txt(c, (W - fw) // 2, 984, foot, REG, (1, 2), MUTED)
+    return downsample(c)
 
 
 def main():
